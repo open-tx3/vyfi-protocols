@@ -69,12 +69,12 @@ tx swap_a_to_b(
     /// Minimum amount of token B to receive.
     min_out: Int,
 ) {
-    input source {
+    input payment {
         from: User,
         min_amount: Ada(swap_amount + process_fee) + fees,
     }
 
-    output {
+    output swap_order {
         to: OrderScript,
         amount: Ada(swap_amount + process_fee),
         datum: OrderDatum {
@@ -85,9 +85,9 @@ tx swap_a_to_b(
         },
     }
 
-    output {
+    output change {
         to: User,
-        amount: source - Ada(swap_amount + process_fee) - fees,
+        amount: payment - Ada(swap_amount + process_fee) - fees,
     }
 }
 
@@ -110,12 +110,12 @@ tx swap_b_to_a(
         swap_tokens: AnyAsset(token_policy, token_name, token_amount),
     }
 
-    input source {
+    input payment {
         from: User,
         min_amount: Ada(order_ada) + swap_tokens + fees,
     }
 
-    output {
+    output swap_order {
         to: OrderScript,
         amount: Ada(order_ada) + swap_tokens,
         datum: OrderDatum {
@@ -126,9 +126,9 @@ tx swap_b_to_a(
         },
     }
 
-    output {
+    output change {
         to: User,
-        amount: source - Ada(order_ada) - swap_tokens - fees,
+        amount: payment - Ada(order_ada) - swap_tokens - fees,
     }
 }
 
@@ -151,12 +151,12 @@ tx add_liquidity(
         deposit_tokens: AnyAsset(token_policy, token_name, token_amount),
     }
 
-    input source {
+    input payment {
         from: User,
         min_amount: Ada(ada_amount + process_fee) + deposit_tokens + fees,
     }
 
-    output {
+    output liquidity_order {
         to: OrderScript,
         amount: Ada(ada_amount + process_fee) + deposit_tokens,
         datum: OrderDatum {
@@ -167,9 +167,9 @@ tx add_liquidity(
         },
     }
 
-    output {
+    output change {
         to: User,
-        amount: source - Ada(ada_amount + process_fee) - deposit_tokens - fees,
+        amount: payment - Ada(ada_amount + process_fee) - deposit_tokens - fees,
     }
 }
 
@@ -194,12 +194,12 @@ tx remove_liquidity(
         lp_tokens: AnyAsset(lp_policy, lp_name, lp_amount),
     }
 
-    input source {
+    input payment {
         from: User,
         min_amount: Ada(order_ada) + lp_tokens + fees,
     }
 
-    output {
+    output liquidity_order {
         to: OrderScript,
         amount: Ada(order_ada) + lp_tokens,
         datum: OrderDatum {
@@ -213,8 +213,8 @@ tx remove_liquidity(
         },
     }
 
-    output {
+    output change {
         to: User,
-        amount: source - Ada(order_ada) - lp_tokens - fees,
+        amount: payment - Ada(order_ada) - lp_tokens - fees,
     }
 }
