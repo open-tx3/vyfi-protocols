@@ -15,7 +15,7 @@ Each pool has its own order address; the correct address must be passed dynamica
 
 Scope of this tx3:
 
-- Implemented: swap (both directions), add liquidity, remove liquidity — all user-side order submission.
+- Implemented: swap (both directions), add liquidity, remove liquidity (user-side order submission), and `cancel` — reclaiming a pending order, the one script-executing tx.
 - Not implemented: batcher consumption of orders, pool-state updates.
 
 ## Transactions
@@ -26,10 +26,11 @@ Scope of this tx3:
 | `swap_b_to_a` | Swap a token for ADA |
 | `add_liquidity` | Deposit ADA + tokens into a liquidity pool |
 | `remove_liquidity` | Withdraw liquidity by sending LP tokens |
+| `cancel` | Reclaim a pending order (spends it at the order validator) |
 
 ## Important considerations
 
-- **No script execution on submission.** Order submissions are plain payments with inline datums — no validators are invoked. No collateral is needed.
+- **No script execution on submission.** Order submissions are plain payments with inline datums — no validators are invoked, so no collateral is needed. The exception is `cancel`, which spends the order at the per-pool order validator (PlutusV1, attached inline since VyFi uses no reference scripts) with the `Cancel` redeemer `Constr(1, [])` — it does require collateral.
 - **Pool-specific order address.** The `OrderScript` party must be set to the correct order address for each pool. Pool data is available from the VyFi API.
 - **Process fee.** VyFi batchers charge a process fee (currently 1.9 ADA) included in each order.
 - **User credentials format.** The `user_creds` parameter is a 56-byte value: payment credential (28 bytes) concatenated with staking credential (28 bytes).
@@ -48,7 +49,15 @@ Scope of this tx3:
 
 | Parameter | Source |
 |---|---|
-| `order_ada: Int` | ADA amount to include in the order UTxO (min UTxO + process fee). Must account for the tokens being sent. |
+| `order_min_ada: Int` | Min-UTxO ADA buffer to hold in the order UTxO. The tx adds `process_fee` (env) on top, so the order ends up with `order_min_ada + process_fee` lovelace plus the tokens. Commonly `2_000_000` (→ 3.9 ADA order), but it is a frontend/wallet choice (1.05M–2.1M observed) — **not** the protocol's computed `min_utxo`, so the caller passes it. |
+
+### `cancel`
+
+| Parameter | Source |
+|---|---|
+| `order_utxo: UtxoRef` | The order to reclaim, at the pool's order address. |
+| `order_script: Bytes` | The pool's order validator (PlutusV1), as **doubly-wrapped** CBOR — the bytes whose blake2b-224 (with the `0x01` tag) equal the order address' script hash (Koios `script_info.bytes` / the VyFi API; ADA/SNEK starts `590a8c…`). Attached inline since VyFi uses no reference scripts. |
+| `since_slot` / `until_slot: Int` | Validity bounds (invalid_before / invalid_after). Set `since_slot` to the current tip and `until_slot` to `tip + ~10800` (~3h), as the real cancel tx does. Requires collateral and the owner's signature. |
 
 ### `add_liquidity`
 

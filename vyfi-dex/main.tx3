@@ -58,6 +58,14 @@ type RemoveLiqMinAmounts {
     min_token_b: Int,
 }
 
+// Redeemer spent on the per-pool order validator (only used by cancel).
+//   Process — Constr(0, []) — batcher executes the order (VyFi infra, not here).
+//   Cancel  — Constr(1, []) — owner reclaims their order.
+type OrderRedeemer {
+    Process,
+    Cancel,
+}
+
 // --- Transactions ---
 
 /// Swap ADA for the pool's token (A → B) by posting an order to the script address.
@@ -69,7 +77,7 @@ tx swap_a_to_b(
     /// Minimum amount of token B to receive.
     min_out: Int,
 ) {
-    input payment {
+    input* payment {
         from: User,
         min_amount: Ada(swap_amount + process_fee) + fees,
     }
@@ -103,21 +111,24 @@ tx swap_b_to_a(
     token_amount: Int,
     /// Minimum amount of ADA (lovelace) to receive.
     min_out: Int,
-    /// ADA to attach to the order UTxO (min UTxO + process fee).
-    order_ada: Int,
+    /// Min-UTxO ADA buffer held in the order UTxO (lovelace); the process fee
+    /// is added from env on top.
+    order_min_ada: Int,
 ) {
     locals {
         swap_tokens: AnyAsset(token_policy, token_name, token_amount),
+        // ADA attached to the order = min-UTxO buffer + the VyFi process fee (env).
+        order_ada: Ada(order_min_ada + process_fee),
     }
 
-    input payment {
+    input* payment {
         from: User,
-        min_amount: Ada(order_ada) + swap_tokens + fees,
+        min_amount: order_ada + swap_tokens + fees,
     }
 
     output swap_order {
         to: OrderScript,
-        amount: Ada(order_ada) + swap_tokens,
+        amount: order_ada + swap_tokens,
         datum: OrderDatum {
             user_creds: user_creds,
             order_type: OrderType::SwapBToA {
@@ -128,7 +139,7 @@ tx swap_b_to_a(
 
     output change {
         to: User,
-        amount: payment - Ada(order_ada) - swap_tokens - fees,
+        amount: payment - order_ada - swap_tokens - fees,
     }
 }
 
@@ -151,7 +162,7 @@ tx add_liquidity(
         deposit_tokens: AnyAsset(token_policy, token_name, token_amount),
     }
 
-    input payment {
+    input* payment {
         from: User,
         min_amount: Ada(ada_amount + process_fee) + deposit_tokens + fees,
     }
@@ -187,21 +198,24 @@ tx remove_liquidity(
     min_out_ada: Int,
     /// Minimum token B to receive back.
     min_out_token: Int,
-    /// ADA to attach to the order UTxO (min UTxO + process fee).
-    order_ada: Int,
+    /// Min-UTxO ADA buffer held in the order UTxO (lovelace); the process fee
+    /// is added from env on top.
+    order_min_ada: Int,
 ) {
     locals {
         lp_tokens: AnyAsset(lp_policy, lp_name, lp_amount),
+        // ADA attached to the order = min-UTxO buffer + the VyFi process fee.
+        order_ada: Ada(order_min_ada + process_fee),
     }
 
-    input payment {
+    input* payment {
         from: User,
-        min_amount: Ada(order_ada) + lp_tokens + fees,
+        min_amount: order_ada + lp_tokens + fees,
     }
 
     output liquidity_order {
         to: OrderScript,
-        amount: Ada(order_ada) + lp_tokens,
+        amount: order_ada + lp_tokens,
         datum: OrderDatum {
             user_creds: user_creds,
             order_type: OrderType::RemoveLiquidity {
@@ -215,6 +229,71 @@ tx remove_liquidity(
 
     output change {
         to: User,
-        amount: payment - Ada(order_ada) - lp_tokens - fees,
+        amount: payment - order_ada - lp_tokens - fees,
+    }
+}
+
+/// Cancel a pending order: reclaim the user's own order UTxO from the per-pool
+/// order validator, returning the locked funds (ADA + tokens) to the user.
+//
+// The ONLY tx in this protocol that executes a script. It spends the order UTxO
+// at the per-pool order validator (PlutusV1) with the Cancel redeemer
+// (Constr(1, [])). VyFi attaches no reference scripts, so the order validator is
+// supplied inline as a witness.
+tx cancel(
+    /// UtxoRef of the order to cancel (at the pool's order address).
+    order_utxo: UtxoRef,
+    /// The pool's order validator, PlutusV1 CBOR: the doubly-wrapped script whose
+    /// blake2b-224 (with the 0x01 language tag) equals the order address' script
+    /// hash — as returned by Koios `script_info.bytes` / the VyFi API.
+    order_script: Bytes,
+    /// Validity lower bound (invalid_before).
+    since_slot: Int,
+    /// Validity upper bound (invalid_after). The validator requires the owner's
+    /// signature, satisfied by spending the user's funding input.
+    until_slot: Int,
+) {
+    // The order being cancelled. Spent with the Cancel redeemer; its address
+    // (= the order validator) is matched against the inline plutus_witness.
+    input cancelled_order {
+        ref: order_utxo,
+        datum_is: OrderDatum,
+        redeemer: OrderRedeemer::Cancel {},
+    }
+
+    // User wallet — supplies fees and collateral, and receives the funds back.
+    input* payment {
+        from: User,
+        min_amount: fees,
+    }
+
+    // A script executes, so collateral is required.
+    collateral {
+        from: User,
+        min_amount: fees,
+    }
+
+    // Time window of the cancel (both bounds set).
+    validity {
+        since_slot: since_slot,
+        until_slot: until_slot,
+    }
+
+    // Return the order's full value (ADA + tokens) to the user.
+    output refund {
+        to: User,
+        amount: cancelled_order,
+    }
+
+    // Change back to the user.
+    output change {
+        to: User,
+        amount: payment - fees,
+    }
+
+    // Attach the order validator inline (VyFi uses no reference scripts).
+    cardano::plutus_witness {
+        version: 1,
+        script: order_script,
     }
 }

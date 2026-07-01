@@ -7,5 +7,5 @@
     "lp_amount": 50000,
     "min_out_ada": 100000000,
     "min_out_token": 50000,
-    "order_ada": 3900000
+    "order_min_ada": 2000000
 }
