@@ -4,6 +4,10 @@
 
 This tx3 covers the **user-facing order submission and cancellation** surface of the DEX: swap and liquidity intents, sent to per-pool order addresses. Batcher-side execution (consuming orders, updating pool state, distributing results) is not in scope.
 
+Assistants preparing these transactions follow the protocol's consumption skill, [`SKILL.md`](./SKILL.md).
+
+> **Do not submit orders built from this version.** Tx3 writes each order's datum inline, and VyFi's order validators are Plutus V1 scripts, which the ledger cannot run against an input with an inline datum. A submitted order could never be filled or cancelled, so its funds would stay locked. VyFi's own orders carry a datum hash. Prepare these transactions only to inspect them.
+
 ## Overview
 
 VyFi uses a two-step order model:
@@ -26,6 +30,31 @@ Scope of this tx3:
 | `swap_b_to_a` | Swap a token for ADA |
 | `add_liquidity` | Deposit ADA + tokens into a liquidity pool |
 | `remove_liquidity` | Withdraw liquidity by sending LP tokens |
+
+## Documented operation
+
+`swap_a_to_b` is the protocol's documented operation. [`invoke-args/swap_a_to_b.json`](./invoke-args/swap_a_to_b.json) is the argument shape used on mainnet. Its values are a past order's, so bind current chain references at run time:
+
+- the user's base address and its `user_creds` (payment key hash followed by stake key hash);
+- the order address of a live ADA pool, from the pool list below;
+- a wallet that holds `swap_amount + process_fee` plus the network fee, with enough left over for a valid change output (at least about 1 ADA).
+
+Resolve it to inspect it; do not sign or submit it (see above).
+
+## Deployment (mainnet profile)
+
+The `mainnet` profile (`.env.mainnet`) binds VyFi's deployment. Assistants read these values here, since a consumer may not show the profile's bound values:
+
+| Value | Mainnet | Use |
+|---|---|---|
+| `process_fee` | `1900000` lovelace | Added to every order for VyFi's batcher; bound by the profile. Every pool in the pool list carries the same `processFee`. |
+| Return deposit | `2000000` lovelace | ADA the batcher pays back with each result, taken from the order. Observed in every fill sampled on 2026-12-03 (swaps both ways, add and remove liquidity). |
+| `order_ada` | `3900000` lovelace | `process_fee` + return deposit: the ADA that VyFi's own token-side orders (`swap_b_to_a`, `remove_liquidity`) carry. |
+| Pool list | `https://api.vyfi.io/lp?networkId=1` | One entry per pool: `pair`, `isLive`, `unitsPair` (`lovelace/<policy id><asset name>` for an ADA pool), `orderValidatorUtxoAddress` (the `OrderScript` party) and `lpPolicyId-assetId` (the LP token, `<policy id>-<asset name>`). |
+
+Every order address in the pool list is an enterprise address of a Plutus V1 order validator (308 of the 313 are known on chain as `plutusV1`; the other 5 have not been seen on chain yet). `OrderScript` is not bound by the profile: pass the pool's order address on every call.
+
+Only the `mainnet` profile is configured; no other profile binds these values.
 
 ## Important considerations
 
